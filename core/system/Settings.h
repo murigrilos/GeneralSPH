@@ -1408,6 +1408,7 @@ enum class EosEnum {
 
     /// Equation of state from Hubbard & MacFarlane (1980).
     HUBBARD_MACFARLANE,
+    GAS_RADIATION, // appended: preserve serialized enum values
 };
 
 /// \brief Settings of a single body / gas phase / ...
@@ -1646,6 +1647,7 @@ enum class BodySettingsId {
 
     /// Arbitrary string identifying this material
     IDENTIFIER = 99,
+    MEAN_MOLECULAR_WEIGHT = 100,
 };
 
 using RunSettings = Settings<RunSettingsId>;

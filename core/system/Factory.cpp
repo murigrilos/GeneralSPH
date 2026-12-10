@@ -53,7 +53,10 @@ AutoPtr<IEos> Factory::getEos(const BodySettings& body) {
     const EosEnum id = body.get<EosEnum>(BodySettingsId::EOS);
     switch (id) {
     case EosEnum::IDEAL_GAS:
-        return makeAuto<IdealGasEos>(body.get<Float>(BodySettingsId::ADIABATIC_INDEX));
+        return makeAuto<IdealGasEos>(body.get<Float>(BodySettingsId::ADIABATIC_INDEX),
+            body.get<Float>(BodySettingsId::MEAN_MOLECULAR_WEIGHT));
+    case EosEnum::GAS_RADIATION:
+        return makeAuto<GasRadiationEos>(body.get<Float>(BodySettingsId::MEAN_MOLECULAR_WEIGHT));
     case EosEnum::POLYTROPIC:
         return makeAuto<PolytropicEos>(body.get<Float>(BodySettingsId::POLYTROPIC_CONSTANT),
             body.get<Float>(BodySettingsId::ADIABATIC_INDEX));

@@ -1044,6 +1044,7 @@ VirtualSettings PolytropeIc::getSettings() {
     starCat.connect("Particle count", "particleCnt", particleCnt);
     starCat.connect("Distribution", "distribution", distId);
     starCat.connect("Radius [km]", "radius", radius).setUnits(1.e3_f);
+    starCat.connect("Mass [solar masses; 0 = from density]", "solar_masses", solarMasses);
     starCat.connect("Minimal density [kg/m^3]", "rho_min", rho_min);
     starCat.connect("Polytrope index", "polytrope_index", n);
 
@@ -1061,7 +1062,9 @@ VirtualSettings PolytropeIc::getSettings() {
 
 void PolytropeIc::evaluate(const RunSettings& global, IRunCallbacks& UNUSED(callbacks)) {
     SharedPtr<IMaterial> material = this->getInput<IMaterial>("material");
-    material->setParam(BodySettingsId::ADIABATIC_INDEX, (n + 1._f) / n);
+    // Structural index describes the initial profile, not the fluid's adiabatic response.
+    // Construct a private material rather than modifying the shared upstream node.
+    material = Factory::getMaterial(material->getParams());
     material->setParam(BodySettingsId::DENSITY_RANGE, Interval(rho_min, INFTY));
     material->setParam(BodySettingsId::VISUALIZATION_TEXTURE, texture.string());
 
@@ -1075,8 +1078,9 @@ void PolytropeIc::evaluate(const RunSettings& global, IRunCallbacks& UNUSED(call
 
     AutoPtr<IDistribution> distribution = Factory::getDistribution(body);
     const Float rho0 = material->getParam<Float>(BodySettingsId::DENSITY);
-    const Float mass = sphereVolume(radius) * rho0;
-    Storage storage = Stellar::generateIc(scheduler, material, *distribution, particleCnt, radius, mass);
+    if (solarMasses < 0._f) throw InvalidSetup("Stellar mass cannot be negative");
+    const Float mass = solarMasses > 0._f ? solarMasses * Constants::M_sun : sphereVolume(radius) * rho0;
+    Storage storage = Stellar::generateIc(scheduler, material, *distribution, particleCnt, radius, mass, n);
 
     if (!texture.empty()) {
         SphericalUvMapping uvMap;

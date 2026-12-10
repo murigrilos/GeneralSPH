@@ -8,23 +8,61 @@
 #include "sph/initial/Distribution.h"
 #include "system/Factory.h"
 #include "thread/Scheduler.h"
+#include <cmath>
+#include <algorithm>
 
 NAMESPACE_SPH_BEGIN
 
-Lut<Float> Stellar::solveLaneEmden(const Float n, const Float dz, const Float z_max) {
-    Float phi = 1._f;
-    Float dphi = 0._f;
-    const Float z0 = 1.e-3_f;
-    Float z = z0;
-    Array<Float> solution;
-    while (phi >= 0._f && z < z_max) {
-        solution.push(phi);
-        const Float d2phi = -2._f / z * dphi - pow(phi, n);
-        dphi += d2phi * dz;
-        phi += dphi * dz;
-        z += dz;
+// Integrate theta and q=-xi^2 theta' together. Regular central series,
+// RK4, and a zero-crossing interpolation avoid a biased surface radius.
+namespace {
+struct LaneResult { Lut<Float> theta; double surfaceSlope; bool finiteSurface; };
+LaneResult integrateLane(const Float n, const Float dz, const Float zmax) {
+    if (!(n >= 0 && n <= 5 && dz > 0 && zmax > dz))
+        throw InvalidSetup("Invalid Lane-Emden parameters");
+    const double step=dz, index=n;
+    double x=step, y=1-x*x/6+index*x*x*x*x/120;
+    double q=x*x*x/3-index*x*x*x*x*x/30;
+    Array<Float> values; values.push(1._f); values.push(Float(y));
+    auto f=[&](double r,double t) { return r*r*std::pow(std::max(0.,t),index); };
+    bool surface=false;
+    double end=x, slope=-q/(x*x);
+    while (x+step <= double(zmax)+step*1.e-6) {
+        const double h=step, half=x+h/2, next=x+h;
+        const double k1=-q/(x*x), l1=f(x,y);
+        const double k2=-(q+h*l1/2)/(half*half), l2=f(half,y+h*k1/2);
+        const double k3=-(q+h*l2/2)/(half*half), l3=f(half,y+h*k2/2);
+        const double k4=-(q+h*l3)/(next*next), l4=f(next,y+h*k3);
+        const double yn=y+h*(k1+2*k2+2*k3+k4)/6;
+        const double qn=q+h*(l1+2*l2+2*l3+l4)/6;
+        if (yn <= 0) {
+            const double t=y/(y-yn);
+            end=x+t*h;
+            slope=-(q+t*(qn-q))/(end*end);
+            surface=true;
+            break;
+        }
+        x=next; y=yn; q=qn; end=x; slope=-q/(x*x);
+        values.push(Float(y));
     }
-    return Lut<Float>(Interval(z0, z), std::move(solution));
+    if (!surface) return {Lut<Float>(Interval(0._f,Float(end)),std::move(values)),slope,false};
+    // Regrid onto equally spaced points ending exactly at the surface.
+    const Size count=values.size()+1;
+    Array<Float> out(count);
+    for (Size i=0;i<count-1;++i) {
+        const double pos=end*double(i)/double(count-1)/step;
+        const Size j=Size(pos);
+        const double right=j+1<values.size()?double(values[j+1]):0.;
+        const double width=j+1<values.size()?1.:(end/step-j);
+        out[i]=Float(values[j]+(right-values[j])*(pos-j)/width);
+    }
+    out[count-1]=0._f;
+    return {Lut<Float>(Interval(0._f,Float(end)),std::move(out)),slope,true};
+}
+}
+
+Lut<Float> Stellar::solveLaneEmden(const Float n, const Float dz, const Float z_max) {
+    return integrateLane(n,dz,z_max).theta;
 }
 
 Stellar::Star Stellar::polytropicStar(const IEos& eos,
@@ -34,23 +72,27 @@ Stellar::Star Stellar::polytropicStar(const IEos& eos,
     const Float n) {
     const Float G = Constants::gravity;
 
-    Lut<Float> phi = solveLaneEmden(n);
-    const Float z_star = phi.getRange().upper();
-    const Float dphi_star = phi.derivative()(z_star);
+    if (!(radius > 0 && mass > 0 && rho_min >= 0 && n >= 0 && n < 5))
+        throw InvalidSetup("Finite polytrope requires positive mass/radius and 0 <= n < 5");
+    auto solution = integrateLane(n, 1.e-3_f, 1.e3_f);
+    if (!solution.finiteSurface) throw InvalidSetup("Polytrope surface outside integration domain");
+    const Lut<Float>& phi = solution.theta;
+    const double z_star = phi.getRange().upper();
+    const double dphi_star = solution.surfaceSlope;
 
     const Float rho_avg = mass / sphereVolume(radius);
     const Float rho_c = rho_avg * z_star / (-3._f * dphi_star);
-    const Float P_c = G * sqr(mass) / pow<4>(radius) * 1._f / (4._f * PI * (n + 1) * sqr(dphi_star));
+    const Float P_c = Float(double(G) * sqr(double(mass)/double(radius)/double(radius)) / (4. * PI * (n + 1) * sqr(dphi_star)));
 
     Array<Float> rho(phi.size()), u(phi.size()), P(phi.size());
     for (auto el : iterateWithIndex(phi)) {
         const Size i = el.index();
         const Float x = el.value().y;
-        rho[i] = max(rho_c * pow(x, n), rho_min);
+        rho[i] = max(rho_c * (n == 0 ? 1._f : pow(x, n)), max(rho_min, rho_c*1.e-15_f));
         P[i] = P_c * pow(x, n + 1);
         u[i] = eos.getInternalEnergy(rho[i], P[i]);
 
-        SPH_ASSERT(rho[i] > 0 && P[i] > 0, rho[i], P[i]);
+        SPH_ASSERT(rho[i] > 0 && P[i] >= 0, rho[i], P[i]);
     }
 
     Star star;
@@ -67,7 +109,7 @@ Storage Stellar::generateIc(const SharedPtr<IScheduler>& scheduler,
     const IDistribution& distribution,
     const Size N,
     const Float radius,
-    const Float mass) {
+    const Float mass, const Float structuralIndex) {
     SphericalDomain domain(Vector(0._f), radius);
     Array<Vector> points = distribution.generate(*scheduler, N, domain);
 
@@ -77,21 +119,27 @@ Storage Stellar::generateIc(const SharedPtr<IScheduler>& scheduler,
     }
     const Float rho_min = material->getParam<Interval>(BodySettingsId::DENSITY_RANGE).lower();
     const Float gamma = material->getParam<Float>(BodySettingsId::ADIABATIC_INDEX);
-    const Float n = 1._f / (gamma - 1._f);
+    const Float n = structuralIndex >= 0 ? structuralIndex : 1._f / (gamma - 1._f);
     Star star = polytropicStar(eos->getEos(), radius, mass, rho_min, n);
 
     Array<Float> m(points.size());
     Array<Float> rho(points.size());
     Array<Float> u(points.size());
     Array<Float> p(points.size());
+    if (points.empty()) throw InvalidSetup("Stellar distribution generated no particles");
     const Float v = domain.getVolume() / points.size();
+    double sampledMass = 0.;
     for (Size i = 0; i < points.size(); ++i) {
         const Float r = getLength(points[i]);
         rho[i] = star.rho(r);
-        u[i] = star.u(r);
         p[i] = star.p(r);
+        u[i] = eos->getEos().getInternalEnergy(rho[i], p[i]);
         m[i] = rho[i] * v;
+        sampledMass += m[i];
     }
+
+    if (!(sampledMass > 0)) throw InvalidSetup("Invalid sampled stellar mass");
+    for (Float& mi : m) mi = Float(double(mi)*double(mass)/sampledMass);
 
     /// \todo add to params
     const Float eta = material->getParam<Float>(BodySettingsId::SMOOTHING_LENGTH_ETA);

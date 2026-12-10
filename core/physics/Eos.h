@@ -35,9 +35,10 @@ public:
 class IdealGasEos : public IEos {
 private:
     Float gamma;
+    Float mu;
 
 public:
-    explicit IdealGasEos(const Float gamma);
+    explicit IdealGasEos(const Float gamma, const Float mu = 0.62_f);
 
     virtual Pair<Float> evaluate(const Float rho, const Float u) const override;
 
@@ -48,6 +49,18 @@ public:
     virtual Float getDensity(const Float p, const Float u) const override;
 
     Float getSpecificEntropy(const Float rho, const Float p) const;
+};
+
+/// Fully ionized, nondegenerate monatomic gas with locally trapped LTE radiation.
+class GasRadiationEos : public IEos {
+private:
+    double R;
+public:
+    explicit GasRadiationEos(const Float mu = 0.62_f);
+    Pair<Float> evaluate(const Float rho, const Float u) const override;
+    Float getTemperature(const Float rho, const Float u) const override;
+    Float getInternalEnergy(const Float rho, const Float p) const override;
+    Float getDensity(const Float p, const Float u) const override;
 };
 
 class PolytropicEos : public IEos {

@@ -98,14 +98,11 @@ public:
 
     INLINE TValue operator()(const TScalar x) const {
         const TScalar fidx = TScalar((x - range.lower()) / range.size() * (data.size() - 1));
+        if (fidx <= 0) return data.front();
+        if (fidx >= data.size() - 1) return data.back();
         const TScalar idx1 = floor(fidx);
         const TScalar idx2 = idx1 + 1;
-        if (idx2 >= data.size() - 1) {
-            /// \todo possibly make linear interpolation rather than just const value
-            return data.back();
-        } else if (idx1 <= 0) {
-            return data.front();
-        } else {
+        {
             const TScalar ratio = fidx - idx1;
             SPH_ASSERT(ratio >= TScalar(0) && ratio < TScalar(1));
             return lerp(data[int(idx1)], data[int(idx2)], ratio);
@@ -148,7 +145,7 @@ public:
     /// \brief Computes the derivative of the function.
     Lut derivative() const {
         Array<Float> deriv(data.size());
-        const Float dx = range.size() / data.size();
+        const Float dx = range.size() / (data.size() - 1);
         for (Size i = 0; i < data.size() - 1; ++i) {
             deriv[i] = (data[i + 1] - data[i]) / dx;
         }

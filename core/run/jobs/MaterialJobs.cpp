@@ -53,6 +53,11 @@ void MaterialProvider::addMaterialEntries(VirtualSettings::Category& category, F
             return (!enabler || enabler()) && eos == EosEnum::IDEAL_GAS;
         })
         .setValidator([](const IVirtualEntry::Value& gamma) { return gamma.get<Float>() > 1.01_f; });
+    category.connect<Float>("Mean molecular weight []", body, BodySettingsId::MEAN_MOLECULAR_WEIGHT)
+        .setEnabler([this, enabler] {
+            const EosEnum eos = body.get<EosEnum>(BodySettingsId::EOS);
+            return (!enabler || enabler()) && (eos == EosEnum::IDEAL_GAS || eos == EosEnum::GAS_RADIATION);
+        }).setValidator([](const IVirtualEntry::Value& mu) { return mu.get<Float>() > 0._f; });
     category.connect<Float>("Damage []", body, BodySettingsId::DAMAGE).setEnabler(enabler);
     category.connect<EnumWrapper>("Rheology", body, BodySettingsId::RHEOLOGY_YIELDING).setEnabler(enabler);
     category.connect<Float>("Bulk modulus [Pa]", body, BodySettingsId::BULK_MODULUS)
@@ -60,7 +65,7 @@ void MaterialProvider::addMaterialEntries(VirtualSettings::Category& category, F
             const EosEnum eos = body.get<EosEnum>(BodySettingsId::EOS);
             const YieldingEnum yield = body.get<YieldingEnum>(BodySettingsId::RHEOLOGY_YIELDING);
             return (!enabler || enabler()) &&
-                   ((eos != EosEnum::NONE && eos != EosEnum::IDEAL_GAS) ||
+                   ((eos != EosEnum::NONE && eos != EosEnum::IDEAL_GAS && eos != EosEnum::GAS_RADIATION) ||
                        (yield != YieldingEnum::NONE && yield != YieldingEnum::DUST));
         });
     category.connect<Float>("Shear modulus [Pa]", body, BodySettingsId::SHEAR_MODULUS)

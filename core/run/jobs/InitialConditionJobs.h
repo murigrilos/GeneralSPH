@@ -285,7 +285,8 @@ private:
     EnumWrapper distId = EnumWrapper(DistributionEnum::PARAMETRIZED_SPIRALING);
 
     Float radius = 1.e7_f;
-    Float rho_min = 10._f;
+    Float rho_min = 1.e-8_f;
+    Float solarMasses = 0._f;
     Float n = 1._f;
     Float eta = 1.3_f;
 

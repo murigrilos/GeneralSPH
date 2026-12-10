@@ -785,6 +785,7 @@ static RegisterEnum<EosEnum> sEos({
         "body, can be used to simulate "
         "dust interacting only by friction or gravity." },
     { EosEnum::IDEAL_GAS, "ideal_gas", "Equation of state for ideal gas." },
+    { EosEnum::GAS_RADIATION, "gas_radiation", "Ionized monatomic gas and trapped LTE radiation pressure." },
     { EosEnum::POLYTROPIC, "polytropic", "Polytropic equation of state." },
     { EosEnum::TAIT, "tait", "Tait equation of state for simulations of liquids." },
     { EosEnum::MIE_GRUNEISEN,
@@ -807,7 +808,9 @@ const BodySettings& getDefaultSettings() {
     { BodySettingsId::EOS,                     "eos",                          EosEnum::TILLOTSON,
         "Equation of state for this material. Can be one of the following:\n" + EnumMap::getDesc<EosEnum>() },
     { BodySettingsId::ADIABATIC_INDEX,         "eos.adiabatic_index",          1.4_f,
-        "Adiabatic index of gass, applicable for ideal gass EoS." },
+        "Adiabatic index of gas, applicable for ideal gas EOS." },
+    { BodySettingsId::MEAN_MOLECULAR_WEIGHT, "eos.mean_molecular_weight", 0.62_f,
+        "Mean molecular weight in atomic mass units; 0.62 approximates fully ionized solar composition." },
     { BodySettingsId::TAIT_GAMMA,              "eos.tait.gamma",               7._f,
         "Density exponent of Tait EoS." },
     { BodySettingsId::TAIT_SOUND_SPEED,        "eos.tait.sound_speed",         1484._f, // value for water

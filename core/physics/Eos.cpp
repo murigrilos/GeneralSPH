@@ -3,6 +3,9 @@
 #include "physics/Constants.h"
 #include "system/Settings.h"
 #include <fstream>
+#include <cmath>
+#include <algorithm>
+#include <stdexcept>
 
 NAMESPACE_SPH_BEGIN
 
@@ -36,8 +39,12 @@ static Float bisectDensity(const IEos& eos, const Float p, const Float u, const 
 // IdealGasEos implementation
 //-----------------------------------------------------------------------------------------------------------
 
-IdealGasEos::IdealGasEos(const Float gamma)
-    : gamma(gamma) {}
+IdealGasEos::IdealGasEos(const Float gamma, const Float mu)
+    : gamma(gamma), mu(mu) {
+    if (!(gamma > 1._f && mu > 0._f)) {
+        throw std::invalid_argument("Ideal gas requires gamma > 1 and molecular weight > 0");
+    }
+}
 
 Pair<Float> IdealGasEos::evaluate(const Float rho, const Float u) const {
     const Float p = (gamma - 1._f) * u * rho;
@@ -45,7 +52,7 @@ Pair<Float> IdealGasEos::evaluate(const Float rho, const Float u) const {
 }
 
 Float IdealGasEos::getTemperature(const Float UNUSED(rho), const Float u) const {
-    return u / Constants::gasConstant;
+    return (gamma - 1._f) * u * mu * Constants::molarMassConstant / Constants::gasConstant;
 }
 
 Float IdealGasEos::getInternalEnergy(const Float rho, const Float p) const {
@@ -58,6 +65,68 @@ Float IdealGasEos::getDensity(const Float p, const Float u) const {
 
 Float IdealGasEos::getSpecificEntropy(const Float rho, const Float p) const {
     return p / pow(rho, gamma);
+}
+
+//-----------------------------------------------------------------------------------------------------------
+// Gas + radiation EOS. Solve a monotonic linear + quartic equation in a
+// dimensionless variable; no subtraction of nearly equal radiation energies.
+// Double intermediates also avoid T^4 overflow in single precision builds.
+static double gasRadRoot(const double linear, const double quartic, const double target) {
+    if (target == 0.) return 0.;
+    const double scale = std::min(target / linear, std::sqrt(std::sqrt(target / quartic)));
+    const double A = linear * scale / target;
+    const double B = 1. / target * quartic * scale * scale * scale * scale;
+    double lo = 0., hi = 1., x = 1.;
+    for (int i = 0; i < 64; ++i) {
+        const double x2 = x*x;
+        const double f = A*x + B*x2*x2 - 1.;
+        if (std::abs(f) < 2.e-15) break;
+        if (f > 0.) hi = x; else lo = x;
+        const double next = x - f / (A + 4.*B*x2*x);
+        x = next > lo && next < hi ? next : (lo+hi)/2.;
+    }
+    return scale*x;
+}
+
+GasRadiationEos::GasRadiationEos(const Float mu)
+    : R(double(Constants::gasConstant) / (double(mu)*Constants::molarMassConstant)) {
+    if (!(mu > 0._f)) throw std::invalid_argument("Molecular weight must be positive");
+}
+
+Float GasRadiationEos::getTemperature(const Float rho, const Float u) const {
+    if (!(rho > 0._f && u >= 0._f)) throw std::domain_error("Gas+radiation EOS requires positive density and nonnegative energy");
+    return Float(gasRadRoot(1.5*R, double(Constants::radiationDensity)/rho, u));
+}
+
+Pair<Float> GasRadiationEos::evaluate(const Float rho, const Float u) const {
+    const double T = getTemperature(rho, u);
+    if (T == 0.) return {0._f, 0._f};
+    const double pg = rho*R*T;
+    const double pr = double(Constants::radiationDensity)*T*T*T*T/3.;
+    const double p = pg+pr;
+    // (dP/drho)_s = (dP/drho)_T + T/(rho^2 cv)*(dP/dT)_rho^2.
+    const double c2 = (pg + (pg+4.*pr)*(pg+4.*pr)/(1.5*pg+12.*pr))/rho;
+    return {Float(p), Float(std::sqrt(c2))};
+}
+
+Float GasRadiationEos::getInternalEnergy(const Float rho, const Float p) const {
+    if (!(rho > 0._f && p >= 0._f)) throw std::domain_error("Gas+radiation EOS requires positive density and nonnegative pressure");
+    const double a = Constants::radiationDensity;
+    const double T = gasRadRoot(rho*R, a/3., p);
+    return Float(1.5*R*T + a*T*T*T*T/rho);
+}
+
+Float GasRadiationEos::getDensity(const Float p, const Float u) const {
+    if (!(p > 0._f && u > 0._f)) throw std::domain_error("Gas+radiation density inversion requires positive p and u");
+    // p/(rho*u) lies between 1/3 (radiation) and 2/3 (gas).
+    double lo = 1.5*double(p)/u, hi = 3.*double(p)/u;
+    for (int i=0; i<64; ++i) {
+        const double rho = (lo+hi)/2.;
+        const double T = gasRadRoot(1.5*R, double(Constants::radiationDensity)/rho, u);
+        // Equivalent to pg+pr using total energy, monotone in density.
+        if (rho*(double(u)/3. + R*T/2.) < p) lo = rho; else hi = rho;
+    }
+    return Float((lo+hi)/2.);
 }
 
 //-----------------------------------------------------------------------------------------------------------

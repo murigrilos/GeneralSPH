@@ -43,7 +43,7 @@ Storage generateIc(const SharedPtr<IScheduler>& scheduler,
     const IDistribution& distribution,
     const Size particleCnt,
     const Float radius,
-    const Float mass);
+    const Float mass, const Float structuralIndex = -1._f);
 
 } // namespace Stellar
 
