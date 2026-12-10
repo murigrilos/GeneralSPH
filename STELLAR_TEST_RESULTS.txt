@@ -1,0 +1,23 @@
+Internal ctest changing into directory: /tmp/stellarbuild
+UpdateCTestConfiguration  from :/tmp/stellarbuild/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/tmp/stellarbuild/DartConfiguration.tcl
+Test project /tmp/stellarbuild
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: stellar-physics
+
+1: Test command: /tmp/stellarbuild/stellar-tests
+1: Working Directory: /tmp/stellarbuild
+1: Test timeout computed to be: 10000000
+1: Generated 9995 particles; mass error=1.83631e-13; continuous mass error=8.35288e-09
+1: PASS: EOS, inversions, sound speed, Lane-Emden roots/profiles, stellar mass
+1/1 Test #1: stellar-physics ..................   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.03 sec
