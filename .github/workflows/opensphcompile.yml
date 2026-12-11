@@ -1,0 +1,164 @@
+name: GeneralSPH CI
+
+on:
+  push:
+    branches: [master, main]
+    tags: ['v*']
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stellar-debug:
+    name: Linux / Debug stellar regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_GUI=OFF -DBUILD_STELLAR_TESTS=ON
+          -DWITH_TBB=OFF -DWITH_HDF5=OFF
+          -DWITH_EIGEN=OFF -DWITH_VDB=OFF -DWITH_CHAISCRIPT=OFF
+          -DUSE_SINGLE_PRECISION=OFF
+      - name: Build stellar tests
+        run: cmake --build build --target stellar-tests --parallel 2
+      - name: Run stellar regression
+        run: ctest --test-dir build --output-on-failure --no-tests=error -V
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stellar-Linux-Debug-test-log
+          path: build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
+  linux:
+    name: Linux / Release GUI and CLI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install wxWidgets
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwxgtk3.2-dev
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_GUI=ON -DBUILD_STELLAR_TESTS=ON
+          -DWITH_TBB=OFF -DWITH_HDF5=OFF
+          -DWITH_EIGEN=OFF -DWITH_VDB=OFF -DWITH_CHAISCRIPT=OFF
+          -DUSE_SINGLE_PRECISION=OFF
+      - name: Build applications and tests
+        run: cmake --build build --parallel 2
+      - name: Run stellar regression
+        run: ctest --test-dir build --output-on-failure --no-tests=error -V
+      - name: Package
+        run: |
+          mkdir -p package
+          cp build/gui/launcherGui/opensph package/
+          cp build/cli/launcher/opensph-cli package/
+          cp build/cli/info/opensph-info package/
+          cp LICENSE STELLAR_V1.md package/
+          printf '%s\n' 'Built on Ubuntu 24.04 x86-64; upstream Release flags target the runner CPU. Older CPUs may not be compatible.' \
+            'Install wxWidgets libraries on Ubuntu 24.04 (development package also pulls runtime libraries): sudo apt install libwxgtk3.2-dev' \
+            'Run ./opensph from a graphical desktop. Optional TBB, HDF5, Eigen, VDB and ChaiScript are disabled.' \
+            'Experimental build; not a validated production solver.' > package/BUILD-NOTES.txt
+          tar -czf GeneralSPH-Linux-x64.tar.gz -C package .
+      - name: Upload Linux build
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeneralSPH-Linux-x64
+          path: GeneralSPH-Linux-x64.tar.gz
+          if-no-files-found: error
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stellar-Linux-Release-test-log
+          path: build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
+  windows:
+    name: Windows / Release GUI and CLI
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install wxWidgets using vcpkg
+        shell: pwsh
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $root) { throw 'vcpkg installation root not found' }
+          & "$root/vcpkg.exe" install wxwidgets:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure
+        shell: pwsh
+        run: |
+          $toolchain = "$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DVCPKG_TARGET_TRIPLET=x64-windows" `
+            -DBUILD_GUI=ON -DBUILD_STELLAR_TESTS=ON `
+            -DWITH_TBB=OFF -DWITH_HDF5=OFF `
+            -DWITH_EIGEN=OFF -DWITH_VDB=OFF -DWITH_CHAISCRIPT=OFF `
+            -DUSE_SINGLE_PRECISION=OFF
+      - name: Build applications and tests
+        run: cmake --build build --config Release --parallel 2
+      - name: Run stellar regression
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -V
+      - name: Package executables and dependencies
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package | Out-Null
+          $executables = @(
+            'build/gui/launcherGui/Release/opensph.exe',
+            'build/cli/launcher/Release/opensph-cli.exe',
+            'build/cli/info/Release/opensph-info.exe'
+          )
+          foreach ($exe in $executables) {
+            Copy-Item $exe package/ -ErrorAction Stop
+          }
+          $installed = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
+          Get-ChildItem "$installed/bin" -Filter '*.dll' | Copy-Item -Destination package/
+          New-Item -ItemType Directory -Path package/third-party-notices | Out-Null
+          Get-ChildItem "$installed/share" -Directory | ForEach-Object {
+            $notice = Join-Path $_.FullName 'copyright'
+            if (Test-Path $notice) {
+              Copy-Item $notice "package/third-party-notices/$($_.Name).txt"
+            }
+          }
+          Copy-Item LICENSE, STELLAR_V1.md -Destination package/
+          @(
+            'Windows x64 experimental build. Launch opensph.exe.'
+            'Microsoft Visual C++ 2015-2022 x64 Redistributable may be required.'
+            'https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist'
+            'Optional TBB, HDF5, Eigen, VDB and ChaiScript are disabled.'
+            'Not a validated production solver.'
+          ) | Set-Content package/BUILD-NOTES.txt
+          Compress-Archive -Path package/* -DestinationPath GeneralSPH-Windows-x64.zip
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeneralSPH-Windows-x64
+          path: GeneralSPH-Windows-x64.zip
+          if-no-files-found: error
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stellar-Windows-Release-test-log
+          path: build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
